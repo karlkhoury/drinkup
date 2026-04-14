@@ -1,0 +1,210 @@
+"use client";
+
+import { useState, useEffect } from "react";
+import { useRouter } from "next/navigation";
+import Link from "next/link";
+import { motion } from "framer-motion";
+import { Button } from "@/components/ui/Button";
+import { Card } from "@/components/ui/Card";
+import { Avatar } from "@/components/ui/Avatar";
+import { CATEGORIES } from "@/data/categories";
+import { createRoom, joinRoom, DEFAULT_SETTINGS } from "@/lib/realtime";
+import { hasSupabase } from "@/lib/supabase";
+import { getDeviceId, setRoomMemory } from "@/lib/device";
+import { AVATARS, cn, randomAvatar } from "@/lib/utils";
+import type { CategoryId, Difficulty } from "@/types/game";
+import { SupabaseMissingBanner } from "@/components/host/SupabaseMissingBanner";
+
+export default function HostCreatePage() {
+  const router = useRouter();
+  const [ready, setReady] = useState(false);
+  const [name, setName] = useState("");
+  const [avatar, setAvatar] = useState<string>(() => randomAvatar());
+  const [cats, setCats] = useState<CategoryId[]>(DEFAULT_SETTINGS.categories);
+  const [difficulty, setDifficulty] = useState<Difficulty | "any">("any");
+  const [rounds, setRounds] = useState(15);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const [picker, setPicker] = useState(false);
+
+  useEffect(() => setReady(true), []);
+
+  if (ready && !hasSupabase()) return <SupabaseMissingBanner />;
+
+  const toggleCat = (c: CategoryId) =>
+    setCats((prev) =>
+      prev.includes(c)
+        ? prev.length > 1
+          ? prev.filter((x) => x !== c)
+          : prev
+        : [...prev, c]
+    );
+
+  const create = async () => {
+    setErr(null);
+    if (!name.trim()) {
+      setErr("What's the MC's name?");
+      return;
+    }
+    setBusy(true);
+    try {
+      const deviceId = getDeviceId();
+      const room = await createRoom({
+        hostDeviceId: deviceId,
+        settings: { ...DEFAULT_SETTINGS, categories: cats, difficulty },
+        totalRounds: rounds,
+      });
+      const me = await joinRoom({
+        roomId: room.id,
+        deviceId,
+        name: name.trim(),
+        avatar,
+        isHost: true,
+      });
+      setRoomMemory(room.code, {
+        playerId: me.id,
+        name: me.name,
+        avatar: me.avatar,
+        role: "host",
+      });
+      router.push(`/host/${room.code}`);
+    } catch (e: any) {
+      setErr(e.message || "Something went wrong.");
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="min-h-dvh px-4 py-6 pb-28">
+      <div className="max-w-md mx-auto flex flex-col gap-5">
+        <div className="flex items-center justify-between">
+          <Link href="/">
+            <Button variant="ghost" size="sm">
+              ← Back
+            </Button>
+          </Link>
+          <h1 className="font-display text-xl text-white">Host a Room</h1>
+          <div className="w-16" />
+        </div>
+
+        <Card glow="pink" className="p-5 flex flex-col gap-3">
+          <h2 className="font-display text-lg text-white">You're the MC</h2>
+          <div className="flex gap-2">
+            <button onClick={() => setPicker((p) => !p)}>
+              <Avatar emoji={avatar} size="md" glow />
+            </button>
+            <input
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="Your name..."
+              maxLength={16}
+              className="flex-1 bg-white/5 border border-white/15 rounded-2xl px-4 text-white placeholder-white/30 focus:outline-none focus:border-neon-pink/60"
+            />
+          </div>
+          {picker && (
+            <motion.div
+              initial={{ height: 0, opacity: 0 }}
+              animate={{ height: "auto", opacity: 1 }}
+              className="overflow-hidden"
+            >
+              <div className="grid grid-cols-10 gap-1">
+                {AVATARS.map((a) => (
+                  <button
+                    key={a}
+                    onClick={() => {
+                      setAvatar(a);
+                      setPicker(false);
+                    }}
+                    className={cn(
+                      "text-2xl p-1.5 rounded-lg transition",
+                      avatar === a
+                        ? "bg-neon-pink/30 shadow-glow-pink"
+                        : "bg-white/5 hover:bg-white/10"
+                    )}
+                  >
+                    {a}
+                  </button>
+                ))}
+              </div>
+            </motion.div>
+          )}
+        </Card>
+
+        <Card className="p-5">
+          <h2 className="font-display text-lg text-white mb-3">Categories</h2>
+          <div className="grid grid-cols-2 gap-2">
+            {CATEGORIES.map((c) => {
+              const on = cats.includes(c.id);
+              return (
+                <button
+                  key={c.id}
+                  onClick={() => toggleCat(c.id)}
+                  className={cn(
+                    "text-left p-3 rounded-2xl border transition-all",
+                    on
+                      ? "bg-white/10 border-white/40 shadow-glow-purple"
+                      : "bg-white/[0.02] border-white/10"
+                  )}
+                >
+                  <div className="text-2xl mb-1">{c.emoji}</div>
+                  <div className="font-display text-xs uppercase tracking-wider text-white">
+                    {c.name}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </Card>
+
+        <Card className="p-5">
+          <h2 className="font-display text-lg text-white mb-3">Difficulty</h2>
+          <div className="grid grid-cols-4 gap-2 mb-4">
+            {(["any", "easy", "medium", "hard"] as const).map((d) => (
+              <button
+                key={d}
+                onClick={() => setDifficulty(d as any)}
+                className={cn(
+                  "py-2 rounded-xl text-xs font-display uppercase tracking-wider border",
+                  difficulty === d
+                    ? "bg-neon-blue/20 border-neon-blue text-neon-blue shadow-glow-blue"
+                    : "bg-white/[0.02] border-white/10 text-white/60"
+                )}
+              >
+                {d}
+              </button>
+            ))}
+          </div>
+          <h2 className="font-display text-lg text-white mb-2">
+            Rounds <span className="text-neon-gold">{rounds}</span>
+          </h2>
+          <input
+            type="range"
+            min={5}
+            max={30}
+            value={rounds}
+            onChange={(e) => setRounds(parseInt(e.target.value))}
+            className="w-full accent-neon-pink"
+          />
+        </Card>
+
+        {err && (
+          <p className="text-neon-pink text-sm font-body text-center">{err}</p>
+        )}
+      </div>
+
+      <div className="fixed bottom-0 left-0 right-0 p-4 bg-gradient-to-t from-bg-deep via-bg-deep/95 to-transparent pt-8 z-20">
+        <div className="max-w-md mx-auto">
+          <Button
+            onClick={create}
+            size="xl"
+            glow
+            fullWidth
+            disabled={busy || !name.trim()}
+          >
+            {busy ? "Creating..." : "Create Room 🎤"}
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}
