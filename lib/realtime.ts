@@ -12,7 +12,7 @@ import type { Question } from "@/types/game";
 import { generateCode } from "./roomCodes";
 
 const DEFAULT_SETTINGS: RoomSettings = {
-  categories: ["general", "pop", "spicy", "dare", "wyr"],
+  packs: ["party_classics"],
   difficulty: "any",
   maxPlayers: 10,
   speedBonus: true,

@@ -1,15 +1,19 @@
-import type { CategoryId, Difficulty, Question, QuestionType } from "./game";
+import type { CategoryId, Difficulty, PackSlug, Question, QuestionType } from "./game";
 
 export type RoomStatus = "lobby" | "playing" | "finished";
 export type RoundStatus = "waiting" | "active" | "revealed";
 
 export interface RoomSettings {
-  categories: CategoryId[];
+  // legacy: Phase 1/2 rooms filtered by category. Kept for backward compat but
+  // Phase 3+ authoritatively uses `packs`.
+  categories?: CategoryId[];
+  packs: PackSlug[];
   difficulty: Difficulty | "any";
   maxPlayers: number;
   speedBonus: boolean;
   doubleDrinks: boolean;
   speedRound: boolean; // 10 sec timer
+  hostIsSubscriber?: boolean;
 }
 
 export interface RoomRow {

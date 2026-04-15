@@ -4,24 +4,23 @@ import Link from "next/link";
 import { motion } from "framer-motion";
 import { Logo } from "@/components/ui/Logo";
 import { Button } from "@/components/ui/Button";
-import { Card } from "@/components/ui/Card";
-import { CATEGORIES } from "@/data/categories";
+import { UserChip } from "@/components/auth/UserChip";
+import { HowToPlay } from "@/components/tutorial/HowToPlay";
+import { PACKS } from "@/data/packs";
 import { QUESTIONS } from "@/data/questions";
 
 export default function LandingPage() {
   return (
-    <div className="min-h-dvh flex flex-col items-center justify-between px-6 py-8 sm:py-12">
+    <div className="min-h-dvh flex flex-col items-center justify-between px-6 py-6 sm:py-10">
       <motion.div
         initial={{ opacity: 0, y: -20 }}
         animate={{ opacity: 1, y: 0 }}
         className="w-full max-w-md flex items-center justify-between"
       >
         <span className="text-xs font-display uppercase tracking-widest text-white/40">
-          v0.2 · multiplayer
+          v0.3 · monetized
         </span>
-        <span className="text-xs font-display uppercase tracking-widest text-white/40">
-          {QUESTIONS.length}+ questions
-        </span>
+        <UserChip />
       </motion.div>
 
       <div className="flex-1 flex flex-col items-center justify-center gap-8 w-full max-w-md py-6">
@@ -69,6 +68,12 @@ export default function LandingPage() {
               Pass-the-phone mode 📱
             </Button>
           </Link>
+
+          <Link href="/store" className="w-full">
+            <Button variant="gold" size="md" fullWidth>
+              🛒 Pack Store
+            </Button>
+          </Link>
         </motion.div>
 
         <motion.div
@@ -77,14 +82,14 @@ export default function LandingPage() {
           transition={{ delay: 0.5 }}
           className="flex gap-3 justify-center flex-wrap"
         >
-          {CATEGORIES.map((c) => (
+          {PACKS.slice(0, 8).map((p) => (
             <motion.span
-              key={c.id}
+              key={p.slug}
               whileHover={{ y: -4, scale: 1.15 }}
               className="text-2xl"
-              title={c.name}
+              title={p.name}
             >
-              {c.emoji}
+              {p.emoji}
             </motion.span>
           ))}
         </motion.div>
@@ -99,6 +104,9 @@ export default function LandingPage() {
         Drink responsibly. Know your limits. Never drive.
         <br />
         <span className="text-white/30">Ages 21+ / 18+ depending on locale.</span>
+        <div className="mt-3">
+          <HowToPlay />
+        </div>
       </motion.div>
     </div>
   );

@@ -23,15 +23,17 @@ export function pickNextQuestion(
   settings: RoomSettings,
   askedIds: Set<string>
 ): Question | null {
-  let pool = QUESTIONS.filter((q) => settings.categories.includes(q.category))
-    .filter((q) => !askedIds.has(q.id));
+  const packs = new Set(settings.packs ?? ["party_classics"]);
+  let pool = QUESTIONS.filter((q) => packs.has(q.pack)).filter(
+    (q) => !askedIds.has(q.id)
+  );
 
   if (settings.difficulty !== "any") {
     const filtered = pool.filter((q) => q.difficulty === settings.difficulty);
     if (filtered.length > 5) pool = filtered;
   }
   if (pool.length === 0) {
-    pool = QUESTIONS.filter((q) => settings.categories.includes(q.category));
+    pool = QUESTIONS.filter((q) => packs.has(q.pack));
   }
   return pick(shuffle(pool)) ?? null;
 }

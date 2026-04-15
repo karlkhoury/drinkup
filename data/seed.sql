@@ -241,3 +241,273 @@ $$ language plpgsql;
 
 -- NOTE: questions are seeded from TypeScript in Phase 1/2 (data/questions.ts).
 -- The `questions` table is scaffolded for a future migration from the TS bank.
+
+-- ============================================================
+-- PHASE 3: monetization (auth-backed profiles, packs, purchases)
+-- ============================================================
+
+do $$ begin
+  create type subscription_tier as enum ('free', 'party_pass');
+exception when duplicate_object then null; end $$;
+
+-- packs in this schema are the SKUs we sell. `slug` joins them to the TS
+-- manifest in data/packs.ts so a single source of truth stays in code.
+alter table packs
+  add column if not exists slug text,
+  add column if not exists stripe_price_id text,
+  add column if not exists is_subscription boolean not null default false,
+  add column if not exists sort_order int not null default 100;
+
+create unique index if not exists packs_slug_idx on packs(slug);
+
+create table if not exists user_profiles (
+  id                  uuid primary key references auth.users(id) on delete cascade,
+  email               text,
+  display_name        text,
+  avatar              text,
+  purchased_packs     text[] not null default '{}',
+  subscription_tier   subscription_tier not null default 'free',
+  subscription_ends_at timestamptz,
+  stripe_customer_id  text,
+  created_at          timestamptz not null default now(),
+  updated_at          timestamptz not null default now()
+);
+
+create table if not exists purchases (
+  id                 uuid primary key default gen_random_uuid(),
+  user_id            uuid references auth.users(id) on delete set null,
+  pack_slug          text not null,
+  amount_cents       int not null,
+  currency           text not null default 'usd',
+  stripe_session_id  text unique,
+  stripe_customer_id text,
+  kind               text not null default 'one_time', -- 'one_time' | 'subscription'
+  status             text not null default 'completed',
+  created_at         timestamptz not null default now()
+);
+
+create index if not exists purchases_user_idx on purchases(user_id);
+
+create table if not exists custom_packs (
+  id          uuid primary key default gen_random_uuid(),
+  owner_id    uuid not null references auth.users(id) on delete cascade,
+  name        text not null,
+  emoji       text default '✨',
+  description text,
+  is_public   boolean not null default false,
+  created_at  timestamptz not null default now(),
+  updated_at  timestamptz not null default now()
+);
+
+create table if not exists custom_questions (
+  id             uuid primary key default gen_random_uuid(),
+  pack_id        uuid not null references custom_packs(id) on delete cascade,
+  owner_id       uuid not null references auth.users(id) on delete cascade,
+  text           text not null,
+  type           question_type not null,
+  options        jsonb,
+  difficulty     difficulty not null default 'medium',
+  drink_penalty  int not null default 1,
+  created_at     timestamptz not null default now()
+);
+
+create index if not exists custom_questions_pack_idx on custom_questions(pack_id);
+
+-- touch triggers
+drop trigger if exists user_profiles_touch on user_profiles;
+create trigger user_profiles_touch before update on user_profiles
+  for each row execute function touch_updated_at();
+
+drop trigger if exists custom_packs_touch on custom_packs;
+create trigger custom_packs_touch before update on custom_packs
+  for each row execute function touch_updated_at();
+
+-- auto-create profile on signup
+create or replace function handle_new_user() returns trigger as $$
+begin
+  insert into public.user_profiles (id, email, display_name)
+  values (new.id, new.email, coalesce(new.raw_user_meta_data->>'display_name', split_part(new.email, '@', 1)))
+  on conflict (id) do nothing;
+  return new;
+end;
+$$ language plpgsql security definer;
+
+drop trigger if exists on_auth_user_created on auth.users;
+create trigger on_auth_user_created
+  after insert on auth.users
+  for each row execute function handle_new_user();
+
+-- RLS
+alter table user_profiles enable row level security;
+alter table purchases enable row level security;
+alter table custom_packs enable row level security;
+alter table custom_questions enable row level security;
+
+do $$ begin
+  create policy "read own profile" on user_profiles
+    for select using (auth.uid() = id);
+exception when duplicate_object then null; end $$;
+do $$ begin
+  create policy "read public profiles limited" on user_profiles
+    for select using (true);  -- public read of display_name/avatar is fine for leaderboards
+exception when duplicate_object then null; end $$;
+do $$ begin
+  create policy "update own profile" on user_profiles
+    for update using (auth.uid() = id);
+exception when duplicate_object then null; end $$;
+do $$ begin
+  create policy "insert own profile" on user_profiles
+    for insert with check (auth.uid() = id);
+exception when duplicate_object then null; end $$;
+
+do $$ begin
+  create policy "read own purchases" on purchases
+    for select using (auth.uid() = user_id);
+exception when duplicate_object then null; end $$;
+
+-- custom packs / questions: owners manage, public can read if is_public
+do $$ begin
+  create policy "owner manages custom packs" on custom_packs
+    for all using (auth.uid() = owner_id) with check (auth.uid() = owner_id);
+exception when duplicate_object then null; end $$;
+do $$ begin
+  create policy "read public custom packs" on custom_packs
+    for select using (is_public);
+exception when duplicate_object then null; end $$;
+do $$ begin
+  create policy "owner manages custom questions" on custom_questions
+    for all using (auth.uid() = owner_id) with check (auth.uid() = owner_id);
+exception when duplicate_object then null; end $$;
+do $$ begin
+  create policy "read public custom questions" on custom_questions
+    for select using (
+      exists (select 1 from custom_packs p where p.id = pack_id and p.is_public)
+    );
+exception when duplicate_object then null; end $$;
+
+-- ============================================================
+-- PHASE 4: social / recaps / achievements / analytics
+-- ============================================================
+
+create table if not exists game_recaps (
+  id                uuid primary key default gen_random_uuid(),
+  short_id          text unique not null,    -- short url-friendly id
+  mode              text not null default 'single_device', -- 'single_device' | 'multiplayer'
+  room_code         text,                    -- populated for multiplayer
+  host_user_id      uuid references auth.users(id) on delete set null,
+  players           jsonb not null,          -- [{name, avatar, score, drinks, dares}]
+  rounds_played     int not null default 0,
+  packs             text[] not null default '{}',
+  mvp_name          text,
+  drunkest_name     text,
+  created_at        timestamptz not null default now()
+);
+
+create index if not exists game_recaps_created_idx on game_recaps(created_at desc);
+
+create table if not exists achievements_unlocked (
+  id           uuid primary key default gen_random_uuid(),
+  user_id      uuid references auth.users(id) on delete cascade,
+  device_id    text,
+  slug         text not null,
+  unlocked_at  timestamptz not null default now(),
+  unique (user_id, slug),
+  unique (device_id, slug)
+);
+
+create index if not exists ach_user_idx on achievements_unlocked(user_id);
+create index if not exists ach_device_idx on achievements_unlocked(device_id);
+
+create table if not exists analytics_events (
+  id           uuid primary key default gen_random_uuid(),
+  name         text not null,        -- 'game_started', 'pack_viewed', 'purchase_completed', etc.
+  user_id      uuid references auth.users(id) on delete set null,
+  device_id    text,
+  props        jsonb,
+  created_at   timestamptz not null default now()
+);
+
+create index if not exists analytics_events_name_created_idx
+  on analytics_events(name, created_at desc);
+
+alter table game_recaps enable row level security;
+alter table achievements_unlocked enable row level security;
+alter table analytics_events enable row level security;
+
+do $$ begin
+  create policy "pub read recaps" on game_recaps for select using (true);
+exception when duplicate_object then null; end $$;
+do $$ begin
+  create policy "pub insert recaps" on game_recaps for insert with check (true);
+exception when duplicate_object then null; end $$;
+
+do $$ begin
+  create policy "pub insert achievements" on achievements_unlocked for insert with check (true);
+exception when duplicate_object then null; end $$;
+do $$ begin
+  create policy "read own or device achievements" on achievements_unlocked
+    for select using (true);  -- public read is fine for flexing; tighten if needed
+exception when duplicate_object then null; end $$;
+
+do $$ begin
+  create policy "pub insert events" on analytics_events for insert with check (true);
+exception when duplicate_object then null; end $$;
+-- No public read policy on analytics_events — admin reads via service role.
+
+-- ============================================================
+-- Analytics views (admin dashboard consumes these)
+-- ============================================================
+
+create or replace view v_revenue_daily as
+select
+  date_trunc('day', created_at)::date as day,
+  sum(amount_cents) / 100.0 as revenue_usd,
+  count(*) as purchases
+from purchases
+where status = 'completed'
+group by 1 order by 1 desc;
+
+create or replace view v_games_daily as
+select
+  date_trunc('day', created_at)::date as day,
+  count(*) as games,
+  sum(rounds_played) as rounds
+from game_recaps
+group by 1 order by 1 desc;
+
+create or replace view v_pack_popularity as
+select
+  unnest(packs) as pack_slug,
+  count(*) as game_count
+from game_recaps
+group by 1 order by 2 desc;
+
+create or replace view v_purchase_by_pack as
+select
+  pack_slug,
+  count(*) as purchases,
+  sum(amount_cents) / 100.0 as revenue_usd
+from purchases
+where status = 'completed'
+group by 1 order by 3 desc nulls last;
+
+-- SEED: upsert pack catalog
+insert into packs (slug, name, description, emoji, price_cents, is_free, is_subscription, sort_order) values
+  ('party_classics',  'Party Classics',   'The free starter — 50+ classics to get the night rolling.', '🎉', 0,   true,  false, 10),
+  ('spicy_af',        'Spicy AF',         'Edgier, wilder, rated R for rascals.',                        '🌶️', 199, false, false, 20),
+  ('sports_fanatics', 'Sports Fanatics',  'From Super Bowls to penalty shoot-outs.',                     '🏆', 199, false, false, 30),
+  ('movie_buffs',     'Movie Buffs',      'Blockbusters, cult classics, and one-liners.',               '🎬', 149, false, false, 40),
+  ('lebanese_legends','Lebanese Legends', 'Beirut nights, Arabic culture, teta knows best.',             '🇱🇧', 199, false, false, 50),
+  ('couples_night',   'Couples Night',    'Spicy questions for date night.',                             '💕', 249, false, false, 60),
+  ('never_have_i',    'Never Have I Ever','The classic confession game, 2 glasses deep.',               '🙈', 149, false, false, 70),
+  ('tech_nerds',      'Tech Nerds',       'Stack Overflow jokes, keyboard wars, CEO beefs.',             '🤓', 149, false, false, 80),
+  ('party_pass',      'Party Pass',       'Monthly: unlock EVERY pack, unlimited players, ad-free.',     '👑', 499, false, true,  0)
+on conflict (slug) do update set
+  name = excluded.name,
+  description = excluded.description,
+  emoji = excluded.emoji,
+  price_cents = excluded.price_cents,
+  is_free = excluded.is_free,
+  is_subscription = excluded.is_subscription,
+  sort_order = excluded.sort_order;
+

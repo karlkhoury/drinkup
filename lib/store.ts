@@ -5,6 +5,7 @@ import type {
   CategoryId,
   Difficulty,
   GameState,
+  PackSlug,
   Player,
   Question,
 } from "@/types/game";
@@ -15,6 +16,7 @@ interface Actions {
   addPlayer: (name: string, avatar: string) => void;
   removePlayer: (id: string) => void;
   setCategories: (c: CategoryId[]) => void;
+  setPacks: (p: PackSlug[]) => void;
   setDifficulty: (d: Difficulty | "any") => void;
   setRounds: (n: number) => void;
   startGame: () => void;
@@ -30,6 +32,7 @@ interface Actions {
 const initialState: GameState = {
   players: [],
   selectedCategories: ["general", "pop", "spicy", "dare", "wyr"],
+  selectedPacks: ["party_classics"],
   difficulty: "any",
   rounds: 15,
   currentRound: 0,
@@ -63,6 +66,7 @@ export const useGame = create<GameState & Actions>((set, get) => ({
     set((s) => ({ players: s.players.filter((p) => p.id !== id) })),
 
   setCategories: (c) => set({ selectedCategories: c }),
+  setPacks: (p) => set({ selectedPacks: p }),
   setDifficulty: (d) => set({ difficulty: d }),
   setRounds: (n) => set({ rounds: n }),
 
@@ -88,17 +92,17 @@ export const useGame = create<GameState & Actions>((set, get) => ({
   },
 
   drawQuestion: () => {
-    const { selectedCategories, difficulty, askedIds } = get();
-    let pool = QUESTIONS.filter((q) =>
-      selectedCategories.includes(q.category)
-    ).filter((q) => !askedIds.includes(q.id));
+    const { selectedPacks, difficulty, askedIds } = get();
+    const packs = new Set(selectedPacks);
+    let pool = QUESTIONS.filter((q) => packs.has(q.pack)).filter(
+      (q) => !askedIds.includes(q.id)
+    );
     if (difficulty !== "any") {
       const filtered = pool.filter((q) => q.difficulty === difficulty);
       if (filtered.length > 5) pool = filtered;
     }
     if (pool.length === 0) {
-      // fallback: reset asked list so we can keep going
-      pool = QUESTIONS.filter((q) => selectedCategories.includes(q.category));
+      pool = QUESTIONS.filter((q) => packs.has(q.pack));
       set({ askedIds: [] });
     }
     const q = pick(shuffle(pool)) as Question | undefined;

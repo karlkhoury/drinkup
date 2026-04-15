@@ -10,7 +10,7 @@ import { Card } from "@/components/ui/Card";
 import { Avatar } from "@/components/ui/Avatar";
 import { Logo } from "@/components/ui/Logo";
 import { SupabaseMissingBanner } from "@/components/host/SupabaseMissingBanner";
-import { getRoomByCode, joinRoom } from "@/lib/realtime";
+import { getRoomByCode, joinRoom, listPlayers } from "@/lib/realtime";
 import { hasSupabase } from "@/lib/supabase";
 import { getDeviceId, setRoomMemory, getRoomMemory } from "@/lib/device";
 import { AVATARS, cn, randomAvatar } from "@/lib/utils";
@@ -78,7 +78,18 @@ function JoinInner() {
         setBusy(false);
         return;
       }
-      // check capacity / uniqueness loosely handled server-side via constraint
+      // Capacity check: don't count the host toward the player cap.
+      const existing = await listPlayers(room.id);
+      const alreadyIn = existing.some((p) => p.device_id === getDeviceId());
+      const nonHostCount = existing.filter((p) => !p.is_host).length;
+      const cap = room.settings?.maxPlayers ?? 6;
+      if (!alreadyIn && nonHostCount >= cap) {
+        setErr(
+          `Room is full (${cap} players). Host can upgrade to Party Pass for unlimited seats.`
+        );
+        setBusy(false);
+        return;
+      }
       const me = await joinRoom({
         roomId: room.id,
         deviceId: getDeviceId(),

@@ -27,6 +27,11 @@ import { RoomCode } from "@/components/host/RoomCode";
 import { PlayerList } from "@/components/host/PlayerList";
 import { SoundManager } from "@/lib/sounds";
 import { cn, pick } from "@/lib/utils";
+import { saveRecap, type GameRecap } from "@/lib/recaps";
+import { recordGameFinished, type Achievement } from "@/lib/achievements";
+import { track } from "@/lib/analytics";
+import { ShareSheet } from "@/components/share/ShareSheet";
+import { AchievementToast } from "@/components/achievements/AchievementToast";
 
 interface PageProps {
   params: { code: string };
@@ -50,6 +55,10 @@ export default function HostRoomPage({ params }: PageProps) {
 
   // dare turn tracking — random non-host player is the "actor" for dares
   const [dareActorId, setDareActorId] = useState<string | null>(null);
+  const [recap, setRecap] = useState<GameRecap | null>(null);
+  const [shareOpen, setShareOpen] = useState(false);
+  const [achQueue, setAchQueue] = useState<Achievement[]>([]);
+  const [recapSaved, setRecapSaved] = useState(false);
   useEffect(() => {
     if (room?.current_question?.type === "dare") {
       const nonHost = players.filter((p) => !p.is_host);
@@ -92,6 +101,45 @@ export default function HostRoomPage({ params }: PageProps) {
     }
 
   }, [speedRemaining, speedLimit, room?.current_round_status, isMyRoom]);
+
+  // Save recap + trigger achievements once when game ends (host device only).
+  useEffect(() => {
+    if (!room || room.status !== "finished" || recapSaved || !isMyRoom) return;
+    setRecapSaved(true);
+    const actives = players.filter((p) => !p.is_host);
+    const mvp = [...actives].sort(
+      (a, b) => b.score - a.score || a.drinks - b.drinks
+    )[0];
+    (async () => {
+      const r = await saveRecap({
+        mode: "multiplayer",
+        roundsPlayed: room.current_round,
+        packs: room.settings?.packs ?? [],
+        roomCode: room.code,
+        players: actives.map((p) => ({
+          name: p.name,
+          avatar: p.avatar,
+          score: p.score,
+          drinks: p.drinks,
+          dares: p.dares,
+        })),
+      });
+      if (r) setRecap(r);
+    })();
+    const newly = recordGameFinished({
+      players: actives.map((p) => ({
+        name: p.name,
+        correct: Math.floor(p.score / 10),
+        drinks: p.drinks,
+        dares: p.dares,
+      })),
+      mvpName: mvp?.name ?? null,
+      includedPacks: room.settings?.packs ?? [],
+      isHost: true,
+    });
+    if (newly.length) setAchQueue((q) => [...q, ...newly]);
+    track("game_finished", { mode: "multiplayer", rounds: room.current_round });
+  }, [room?.status, recapSaved, isMyRoom, players, room]);
 
   if (ready && !hasSupabase()) return <SupabaseMissingBanner />;
 
@@ -309,8 +357,18 @@ export default function HostRoomPage({ params }: PageProps) {
           </Card>
 
           <div className="flex flex-col gap-2">
+            <Button
+              variant="gold"
+              size="lg"
+              glow
+              fullWidth
+              onClick={() => setShareOpen(true)}
+              disabled={!recap}
+            >
+              {recap ? "📲 Share Recap" : "Saving recap..."}
+            </Button>
             <Link href="/host/create" className="w-full">
-              <Button size="lg" glow fullWidth>
+              <Button size="lg" fullWidth>
                 New Room 🎉
               </Button>
             </Link>
@@ -321,6 +379,25 @@ export default function HostRoomPage({ params }: PageProps) {
             </Link>
           </div>
         </div>
+
+        <ShareSheet
+          open={shareOpen}
+          onClose={() => setShareOpen(false)}
+          players={activePlayers.map((p) => ({
+            name: p.name,
+            avatar: p.avatar,
+            score: p.score,
+            drinks: p.drinks,
+            dares: p.dares,
+          }))}
+          roundsPlayed={recap?.rounds_played ?? room.current_round}
+          code={room.code}
+          shortId={recap?.short_id}
+        />
+        <AchievementToast
+          queue={achQueue}
+          onDone={() => setAchQueue((q) => q.slice(1))}
+        />
       </div>
     );
   }

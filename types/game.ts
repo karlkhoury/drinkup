@@ -30,15 +30,28 @@ export interface TriviaOption {
   is_correct: boolean;
 }
 
+export type PackSlug =
+  | "party_classics"
+  | "spicy_af"
+  | "sports_fanatics"
+  | "movie_buffs"
+  | "lebanese_legends"
+  | "couples_night"
+  | "never_have_i"
+  | "tech_nerds"
+  | "party_pass";
+
 export interface Question {
   id: string;
   category: CategoryId;
+  pack: PackSlug;
   type: QuestionType;
   text: string;
   options?: TriviaOption[] | string[];
   difficulty: Difficulty;
   drink_penalty: number;
   is_free: boolean;
+  is_custom?: boolean;
 }
 
 export interface Player {
@@ -56,6 +69,7 @@ export type GameStatus = "idle" | "playing" | "reveal" | "finished";
 export interface GameState {
   players: Player[];
   selectedCategories: CategoryId[];
+  selectedPacks: PackSlug[];
   difficulty: Difficulty | "any";
   rounds: number;
   currentRound: number;

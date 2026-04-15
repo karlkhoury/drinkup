@@ -8,10 +8,13 @@ import { useGame } from "@/lib/store";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { Avatar } from "@/components/ui/Avatar";
-import { CATEGORIES } from "@/data/categories";
 import { AVATARS, cn, randomAvatar } from "@/lib/utils";
-import type { CategoryId, Difficulty } from "@/types/game";
+import type { Difficulty, PackSlug } from "@/types/game";
 import { SoundManager } from "@/lib/sounds";
+import { PackPicker } from "@/components/store/PackPicker";
+import { UserChip } from "@/components/auth/UserChip";
+import { useProfile } from "@/lib/auth";
+import { maxPlayersFor } from "@/lib/entitlements";
 
 export default function SetupPage() {
   const router = useRouter();
@@ -19,14 +22,16 @@ export default function SetupPage() {
     players,
     addPlayer,
     removePlayer,
-    selectedCategories,
-    setCategories,
+    selectedPacks,
+    setPacks,
     difficulty,
     setDifficulty,
     rounds,
     setRounds,
     startGame,
   } = useGame();
+  const { profile } = useProfile();
+  const maxPlayers = maxPlayersFor(profile);
 
   const [name, setName] = useState("");
   const [avatar, setAvatar] = useState<string>(() => randomAvatar());
@@ -40,8 +45,8 @@ export default function SetupPage() {
       setError("Give them a name, legend.");
       return;
     }
-    if (players.length >= 10) {
-      setError("Max 10 players. Pick your favorites.");
+    if (players.length >= maxPlayers) {
+      setError(`Max ${maxPlayers} players on your plan. Upgrade for more.`);
       return;
     }
     if (players.some((p) => p.name.toLowerCase() === name.trim().toLowerCase())) {
@@ -55,12 +60,12 @@ export default function SetupPage() {
     SoundManager.playTap();
   };
 
-  const toggleCategory = (id: CategoryId) => {
-    if (selectedCategories.includes(id)) {
-      if (selectedCategories.length === 1) return; // keep at least 1
-      setCategories(selectedCategories.filter((c) => c !== id));
+  const togglePack = (slug: PackSlug) => {
+    if (selectedPacks.includes(slug)) {
+      if (selectedPacks.length === 1) return;
+      setPacks(selectedPacks.filter((s) => s !== slug));
     } else {
-      setCategories([...selectedCategories, id]);
+      setPacks([...selectedPacks, slug]);
     }
     SoundManager.playTap();
   };
@@ -85,7 +90,7 @@ export default function SetupPage() {
             </Button>
           </Link>
           <h1 className="font-display text-xl text-white">Setup</h1>
-          <div className="w-16" />
+          <UserChip />
         </div>
 
         {/* Players */}
@@ -93,7 +98,7 @@ export default function SetupPage() {
           <div className="flex items-center justify-between mb-4">
             <h2 className="font-display text-lg text-white">
               Players{" "}
-              <span className="text-white/40">({players.length}/10)</span>
+              <span className="text-white/40">({players.length}/{maxPlayers})</span>
             </h2>
           </div>
 
@@ -198,37 +203,18 @@ export default function SetupPage() {
           </AnimatePresence>
         </Card>
 
-        {/* Categories */}
+        {/* Packs */}
         <Card className="p-5">
-          <h2 className="font-display text-lg text-white mb-3">Categories</h2>
-          <div className="grid grid-cols-2 gap-2">
-            {CATEGORIES.map((c) => {
-              const selected = selectedCategories.includes(c.id);
-              return (
-                <button
-                  key={c.id}
-                  onClick={() => toggleCategory(c.id)}
-                  className={cn(
-                    "relative text-left p-3 rounded-2xl border transition-all",
-                    selected
-                      ? "bg-white/10 border-white/40 shadow-glow-purple"
-                      : "bg-white/[0.02] border-white/10 hover:border-white/25",
-                    c.isPremium && !selected && "opacity-80"
-                  )}
-                >
-                  <div className="text-2xl mb-1">{c.emoji}</div>
-                  <div className="font-display text-xs uppercase tracking-wider text-white leading-tight">
-                    {c.name}
-                  </div>
-                  {c.isPremium && (
-                    <span className="absolute top-1.5 right-1.5 text-[9px] font-display uppercase bg-neon-gold/20 text-neon-gold px-1.5 py-0.5 rounded-full border border-neon-gold/40">
-                      PRO
-                    </span>
-                  )}
-                </button>
-              );
-            })}
+          <div className="flex items-center justify-between mb-3">
+            <h2 className="font-display text-lg text-white">Question Packs</h2>
+            <Link
+              href="/store"
+              className="text-[10px] font-display uppercase tracking-widest text-neon-gold hover:underline"
+            >
+              More →
+            </Link>
           </div>
+          <PackPicker selected={selectedPacks} onToggle={togglePack} />
         </Card>
 
         {/* Difficulty + Rounds */}

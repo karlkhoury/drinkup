@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { motion } from "framer-motion";
@@ -13,10 +13,18 @@ import { Avatar } from "@/components/ui/Avatar";
 import { Logo } from "@/components/ui/Logo";
 import { SoundManager } from "@/lib/sounds";
 import { cn } from "@/lib/utils";
+import { saveRecap, type GameRecap } from "@/lib/recaps";
+import { recordGameFinished, type Achievement } from "@/lib/achievements";
+import { track } from "@/lib/analytics";
+import { ShareSheet } from "@/components/share/ShareSheet";
+import { AchievementToast } from "@/components/achievements/AchievementToast";
 
 export default function ResultsPage() {
   const router = useRouter();
-  const { players, reset, startGame } = useGame();
+  const { players, reset, startGame, selectedPacks, currentRound } = useGame();
+  const [recap, setRecap] = useState<GameRecap | null>(null);
+  const [shareOpen, setShareOpen] = useState(false);
+  const [achQueue, setAchQueue] = useState<Achievement[]>([]);
 
   useEffect(() => {
     if (!players.length) {
@@ -24,6 +32,35 @@ export default function ResultsPage() {
       return;
     }
     SoundManager.playWin();
+
+    // Save recap + unlock achievements (fire-and-forget).
+    const mvp = [...players].sort(
+      (a, b) => b.correct - a.correct || a.drinks - b.drinks
+    )[0];
+    (async () => {
+      const r = await saveRecap({
+        mode: "single_device",
+        roundsPlayed: currentRound,
+        packs: selectedPacks,
+        players: players.map((p) => ({
+          name: p.name,
+          avatar: p.avatar,
+          score: p.correct * 10,
+          drinks: p.drinks,
+          dares: p.dares,
+          correct: p.correct,
+          wrong: p.wrong,
+        })),
+      });
+      if (r) setRecap(r);
+    })();
+    const newly = recordGameFinished({
+      players,
+      mvpName: mvp?.name ?? null,
+      includedPacks: selectedPacks,
+    });
+    if (newly.length) setAchQueue((q) => [...q, ...newly]);
+    track("game_finished", { mode: "single_device", rounds: currentRound });
     // Confetti celebration
     const end = Date.now() + 2000;
     const colors = ["#FF2D78", "#00D4FF", "#39FF14", "#FFB800", "#B14EFF"];
@@ -47,7 +84,8 @@ export default function ResultsPage() {
       if (Date.now() < end) requestAnimationFrame(frame);
     };
     frame();
-  }, [players.length, router]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   if (!players.length) return null;
 
@@ -162,6 +200,16 @@ export default function ResultsPage() {
         {/* Actions */}
         <div className="flex flex-col gap-3">
           <Button
+            size="lg"
+            variant="gold"
+            glow
+            fullWidth
+            onClick={() => setShareOpen(true)}
+            disabled={!recap}
+          >
+            {recap ? "📲 Share Recap" : "Saving recap..."}
+          </Button>
+          <Button
             size="xl"
             glow
             fullWidth
@@ -189,6 +237,26 @@ export default function ResultsPage() {
           </Link>
         </div>
       </div>
+
+      <ShareSheet
+        open={shareOpen}
+        onClose={() => setShareOpen(false)}
+        players={players.map((p) => ({
+          name: p.name,
+          avatar: p.avatar,
+          score: p.correct * 10,
+          drinks: p.drinks,
+          dares: p.dares,
+          correct: p.correct,
+          wrong: p.wrong,
+        }))}
+        roundsPlayed={recap?.rounds_played ?? 0}
+        shortId={recap?.short_id}
+      />
+      <AchievementToast
+        queue={achQueue}
+        onDone={() => setAchQueue((q) => q.slice(1))}
+      />
     </div>
   );
 }

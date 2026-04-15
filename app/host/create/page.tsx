@@ -7,20 +7,26 @@ import { motion } from "framer-motion";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { Avatar } from "@/components/ui/Avatar";
-import { CATEGORIES } from "@/data/categories";
 import { createRoom, joinRoom, DEFAULT_SETTINGS } from "@/lib/realtime";
 import { hasSupabase } from "@/lib/supabase";
 import { getDeviceId, setRoomMemory } from "@/lib/device";
 import { AVATARS, cn, randomAvatar } from "@/lib/utils";
-import type { CategoryId, Difficulty } from "@/types/game";
+import type { Difficulty, PackSlug } from "@/types/game";
 import { SupabaseMissingBanner } from "@/components/host/SupabaseMissingBanner";
+import { PackPicker } from "@/components/store/PackPicker";
+import { UserChip } from "@/components/auth/UserChip";
+import { useProfile } from "@/lib/auth";
+import { maxPlayersFor, isSubscriber } from "@/lib/entitlements";
 
 export default function HostCreatePage() {
   const router = useRouter();
   const [ready, setReady] = useState(false);
   const [name, setName] = useState("");
   const [avatar, setAvatar] = useState<string>(() => randomAvatar());
-  const [cats, setCats] = useState<CategoryId[]>(DEFAULT_SETTINGS.categories);
+  const [packs, setPacksLocal] = useState<PackSlug[]>(DEFAULT_SETTINGS.packs);
+  const { profile } = useProfile();
+  const maxPlayers = maxPlayersFor(profile);
+  const sub = isSubscriber(profile);
   const [difficulty, setDifficulty] = useState<Difficulty | "any">("any");
   const [rounds, setRounds] = useState(15);
   const [busy, setBusy] = useState(false);
@@ -31,13 +37,13 @@ export default function HostCreatePage() {
 
   if (ready && !hasSupabase()) return <SupabaseMissingBanner />;
 
-  const toggleCat = (c: CategoryId) =>
-    setCats((prev) =>
-      prev.includes(c)
+  const togglePack = (slug: PackSlug) =>
+    setPacksLocal((prev) =>
+      prev.includes(slug)
         ? prev.length > 1
-          ? prev.filter((x) => x !== c)
+          ? prev.filter((x) => x !== slug)
           : prev
-        : [...prev, c]
+        : [...prev, slug]
     );
 
   const create = async () => {
@@ -51,7 +57,13 @@ export default function HostCreatePage() {
       const deviceId = getDeviceId();
       const room = await createRoom({
         hostDeviceId: deviceId,
-        settings: { ...DEFAULT_SETTINGS, categories: cats, difficulty },
+        settings: {
+          ...DEFAULT_SETTINGS,
+          packs,
+          difficulty,
+          maxPlayers,
+          hostIsSubscriber: sub,
+        },
         totalRounds: rounds,
       });
       const me = await joinRoom({
@@ -84,7 +96,7 @@ export default function HostCreatePage() {
             </Button>
           </Link>
           <h1 className="font-display text-xl text-white">Host a Room</h1>
-          <div className="w-16" />
+          <UserChip />
         </div>
 
         <Card glow="pink" className="p-5 flex flex-col gap-3">
@@ -131,28 +143,18 @@ export default function HostCreatePage() {
         </Card>
 
         <Card className="p-5">
-          <h2 className="font-display text-lg text-white mb-3">Categories</h2>
-          <div className="grid grid-cols-2 gap-2">
-            {CATEGORIES.map((c) => {
-              const on = cats.includes(c.id);
-              return (
-                <button
-                  key={c.id}
-                  onClick={() => toggleCat(c.id)}
-                  className={cn(
-                    "text-left p-3 rounded-2xl border transition-all",
-                    on
-                      ? "bg-white/10 border-white/40 shadow-glow-purple"
-                      : "bg-white/[0.02] border-white/10"
-                  )}
-                >
-                  <div className="text-2xl mb-1">{c.emoji}</div>
-                  <div className="font-display text-xs uppercase tracking-wider text-white">
-                    {c.name}
-                  </div>
-                </button>
-              );
-            })}
+          <div className="flex items-center justify-between mb-3">
+            <h2 className="font-display text-lg text-white">Question Packs</h2>
+            <Link
+              href="/store"
+              className="text-[10px] font-display uppercase tracking-widest text-neon-gold hover:underline"
+            >
+              Store →
+            </Link>
+          </div>
+          <PackPicker selected={packs} onToggle={togglePack} />
+          <div className="mt-3 text-[10px] font-display uppercase tracking-widest text-white/40 text-center">
+            {sub ? "👑 Party Pass · unlimited players" : `Free plan · max ${maxPlayers} players per room`}
           </div>
         </Card>
 
